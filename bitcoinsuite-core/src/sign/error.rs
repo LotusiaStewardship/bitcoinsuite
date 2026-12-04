@@ -32,6 +32,18 @@ pub enum SignError {
     },
     #[error("OP_CODESEPARATOR #{0} not found")]
     CodesepNotFound(usize),
+    #[error(
+        "Sighash type {0} is refused by ADR 004 rule 3: only ALL and \
+             ALL|ANYONECANPAY are valid while the chain anchor rules are active"
+    )]
+    Adr004RefusedSigHashType(SigHashType),
+    #[error("Signatory does not support ADR 004 chain-anchor signing")]
+    Adr004UnsupportedSignatory,
+    #[error(
+        "Split marker output must be the last output with a value of -2 \
+             satoshis (ADR 004 rule 1)"
+    )]
+    SplitMarkerInvalid,
 }
 
 pub type Result<T> = std::result::Result<T, SignError>;

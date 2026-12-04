@@ -81,6 +81,35 @@ impl<'tx> UnsignedTxInput<'tx> {
         sig_hash_type: SigHashType,
         codesep_idx: Option<usize>,
     ) -> Result<SighashPreimage> {
+        self.sighash_preimage_impl(sig_hash_type, codesep_idx, None)
+    }
+
+    /// BIP143 preimage under the ADR 004 chain anchor rules.
+    ///
+    /// The 32-byte `chain_anchor` (the validating chain's block hash at the
+    /// anchor height, raw bytes, internal byte order) is appended to the very
+    /// end of the preimage, after the sighash type, mirroring lotusd's
+    /// `SignatureHashBIP143`. With a non-null anchor, base sighash types
+    /// NONE and SINGLE (with or without ANYONECANPAY) are refused with
+    /// [`SignError::Adr004RefusedSigHashType`] (ADR 004, rule 3).
+    pub fn sighash_preimage_adr004(
+        &self,
+        sig_hash_type: SigHashType,
+        codesep_idx: Option<usize>,
+        chain_anchor: [u8; 32],
+    ) -> Result<SighashPreimage> {
+        if !sig_hash_type.adr004_allowed() {
+            return Err(SignError::Adr004RefusedSigHashType(sig_hash_type));
+        }
+        self.sighash_preimage_impl(sig_hash_type, codesep_idx, Some(chain_anchor))
+    }
+
+    fn sighash_preimage_impl(
+        &self,
+        sig_hash_type: SigHashType,
+        codesep_idx: Option<usize>,
+        chain_anchor: Option<[u8; 32]>,
+    ) -> Result<SighashPreimage> {
         if sig_hash_type.variant != SigHashTypeVariant::Bip143 {
             return Err(SignError::InvalidSigHashType(sig_hash_type));
         }
@@ -129,6 +158,12 @@ impl<'tx> UnsignedTxInput<'tx> {
         });
         preimage.put_bytes(tx.lock_time.ser());
         preimage.put_bytes(sig_hash_type.to_u32().ser());
+        // ADR 004, rule 2: the preimage ends with the validating chain's
+        // anchor block hash in internal byte order. A null anchor (None)
+        // leaves the ADR 003 preimage untouched.
+        if let Some(chain_anchor) = chain_anchor {
+            preimage.put_slice(&chain_anchor);
+        }
         Ok(SighashPreimage {
             bytes: preimage.freeze(),
             script_code,
@@ -164,8 +199,8 @@ fn calc_outputs_hash(tx: &UnhashedTx) -> Sha256d {
 #[cfg(test)]
 mod tests {
     use crate::{
-        Hashed, OutPoint, Script, SequenceNo, Sha256d, SigHashType, SignData, SignError, SignField,
-        TxInput, TxOutput, UnhashedTx, UnsignedTx,
+        CHAIN_FORK_ID, Hashed, OutPoint, Script, SequenceNo, Sha256d, ShaRmd160, SigHashType,
+        SignData, SignError, SignField, TxInput, TxOutput, UnhashedTx, UnsignedTx,
     };
 
     #[test]
@@ -524,5 +559,187 @@ mod tests {
         }
 
         Ok(())
+    }
+
+    /// The Lotusia mainnet chain anchor (ADR 004, rule 2): the block at
+    /// height 1,428,771, in display (RPC) order. Internal byte order — the
+    /// order appended to the preimage — is the reverse.
+    const ADR004_ANCHOR_HEX: &str =
+        "00000000004111e12901565a58cf742179df60679dba1c47696ba0cff0f6927c";
+
+    /// The DEV-451 digest-vector fixture: version 2, one P2PKH input worth
+    /// 100000000 satoshis (prevout script P2PKH of twenty 0x01 bytes), two
+    /// normal outputs (50000000 -> P2PKH of twenty 0x02 bytes, 40000000 ->
+    /// P2PKH of twenty 0x03 bytes), and the ADR 004 split marker (-2
+    /// satoshis) last. Published by DEV-451 in lotusd's
+    /// `src/test/chain_anchor_tests.cpp`.
+    fn adr004_vector_tx() -> UnhashedTx {
+        UnhashedTx {
+            version: 2,
+            inputs: vec![TxInput {
+                prev_out: OutPoint {
+                    txid: Sha256d::from_hex_be(
+                        "0102030405060708090a0b0c0d0e0f1011121314151617181\
+                         91a1b1c1d1e1f20",
+                    )
+                    .unwrap(),
+                    out_idx: 0,
+                },
+                script: Script::default(),
+                sequence: SequenceNo::finalized(),
+                sign_data: Some(SignData::new(vec![
+                    SignField::Value(100_000_000),
+                    SignField::OutputScript(Script::p2pkh(&ShaRmd160::new([0x01; 20]))),
+                ])),
+            }],
+            outputs: vec![
+                TxOutput {
+                    value: 50_000_000,
+                    script: Script::p2pkh(&ShaRmd160::new([0x02; 20])),
+                },
+                TxOutput {
+                    value: 40_000_000,
+                    script: Script::p2pkh(&ShaRmd160::new([0x03; 20])),
+                },
+                // The split marker (ADR 004, rule 1), appended last.
+                TxOutput {
+                    value: crate::sign::tx_builder::SPLIT_MARKER_VALUE,
+                    script: crate::sign::tx_builder::split_marker_script(),
+                },
+            ],
+            lock_time: 0,
+        }
+    }
+
+    /// DEV-451 BIP143 digest vectors, reproduced exactly. The without-anchor
+    /// digests are the ADR 003 digests for the same fixture; the with-anchor
+    /// digests append the mainnet anchor after the sighash type. Expected
+    /// digests are in display order; `Sha256d::digest(..).to_hex_be()` also
+    /// returns display order.
+    #[test]
+    fn test_adr004_bip143_digest_vectors() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::sign::tx_builder::{split_marker_script, SPLIT_MARKER_VALUE};
+
+        let anchor = Sha256d::from_hex_be(ADR004_ANCHOR_HEX)?;
+        let mut anchor_bytes = [0u8; 32];
+        anchor_bytes.copy_from_slice(anchor.byte_array());
+
+        // The anchor enters the preimage raw, internal byte order (display
+        // hex reversed).
+        assert_eq!(
+            &anchor_bytes[..],
+            &hex::decode(
+                "7c92f6f0cfa06b69471cba9d6760df79\
+                 2174cf585a560129e111410000000000"
+            )?,
+        );
+        // The marker script is the fixed 25-byte P2PKH script.
+        assert_eq!(
+            split_marker_script().hex(),
+            "76a9143cef0aa1e78a891f8aa34e08831605e085fbc67488ac"
+        );
+        assert_eq!(SPLIT_MARKER_VALUE, -2);
+
+        let sighash_types = [
+            (
+                SigHashType::ALL_BIP143.with_fork_value(CHAIN_FORK_ID),
+                "d6393db8a867e934da37aa56bb5bc587f6e83c704ecec8f756ef70447f014de6",
+                "78344d898c9ea04c5ca6d7f6bd5d97578cc648cb47d43632e36ad6236944396c",
+            ),
+            (
+                SigHashType::ALL_BIP143_ANYONECANPAY.with_fork_value(CHAIN_FORK_ID),
+                "311438a003b3a4755667226cd1768e60385ee6be9a0013b1fb729564d630839b",
+                "0234c1b52c522fb1d6de324265b1eae89352c4e64f925c7702feae15d0cb9bca",
+            ),
+        ];
+        for (sighash_type, expected_adr003, expected_adr004) in sighash_types {
+            let mut unsigned_tx = UnsignedTx::new(adr004_vector_tx());
+            let input = unsigned_tx.input_at(0);
+
+            // ADR 003 (no anchor): byte-identical to the pre-anchor rules.
+            let preimage = input.sighash_preimage(sighash_type, None)?.bytes;
+            assert_eq!(
+                Sha256d::digest(preimage.clone()).to_hex_be(),
+                expected_adr003,
+            );
+            // Trailing sighash type, serialized little-endian over the full
+            // 32-bit value (fork value 0x4c4f54 in the top 24 bits).
+            assert_eq!(
+                &preimage[preimage.len() - 4..],
+                sighash_type.to_u32().to_le_bytes().as_slice(),
+            );
+
+            // ADR 004: the anchor is the final 32 bytes, after the sighash
+            // type.
+            let preimage_adr004 = input
+                .sighash_preimage_adr004(sighash_type, None, anchor_bytes)?
+                .bytes;
+            assert_eq!(preimage_adr004.len(), preimage.len() + 32);
+            assert_eq!(
+                &preimage_adr004[..preimage.len()],
+                &preimage[..],
+                "ADR 004 preimage must extend the ADR 003 preimage"
+            );
+            assert_eq!(&preimage_adr004[preimage_adr004.len() - 32..], &anchor_bytes[..]);
+            assert_eq!(
+                Sha256d::digest(preimage_adr004).to_hex_be(),
+                expected_adr004,
+            );
+        }
+
+        Ok(())
+    }
+
+    /// ADR 004, rule 3: while the anchor rules are active, base sighash
+    /// types NONE and SINGLE (with or without ANYONECANPAY) are refused,
+    /// naming the rule; ALL and ALL|ANYONECANPAY keep working.
+    #[test]
+    fn test_adr004_refuses_none_and_single() {
+        use crate::{SigHashTypeInputs, SigHashTypeOutputs, SigHashTypeVariant};
+
+        let anchor = [0xab; 32];
+        let mut unsigned_tx = UnsignedTx::new(adr004_vector_tx());
+        let input = unsigned_tx.input_at(0);
+
+        for (output_type, input_type) in [
+            (SigHashTypeOutputs::None, SigHashTypeInputs::Fixed),
+            (SigHashTypeOutputs::Single, SigHashTypeInputs::Fixed),
+            (SigHashTypeOutputs::None, SigHashTypeInputs::AnyoneCanPay),
+            (SigHashTypeOutputs::Single, SigHashTypeInputs::AnyoneCanPay),
+        ] {
+            let sighash_type = SigHashType {
+                variant: SigHashTypeVariant::Bip143,
+                input_type,
+                output_type,
+                fork_value: CHAIN_FORK_ID,
+            };
+            match input.sighash_preimage_adr004(sighash_type, None, anchor) {
+                Err(SignError::Adr004RefusedSigHashType(refused)) => {
+                    assert_eq!(refused, sighash_type);
+                    // The error names the rule.
+                    assert!(SignError::Adr004RefusedSigHashType(sighash_type)
+                        .to_string()
+                        .contains("ADR 004"));
+                }
+                result => panic!("Unexpected: {result:?}"),
+            }
+        }
+
+        // Without the anchor (ADR 003 mode), NONE/SINGLE still build a
+        // preimage — the refusal is opt-in, matching the chain gate.
+        assert!(input
+            .sighash_preimage(SigHashType::NONE_BIP143, None)
+            .is_ok());
+
+        // ALL and ALL|ANYONECANPAY with CHAIN_FORK_ID keep working under
+        // the anchor rules (covered by the digest vectors; one sanity check
+        // here for the error-free call).
+        assert!(input
+            .sighash_preimage_adr004(
+                SigHashType::ALL_BIP143.with_fork_value(CHAIN_FORK_ID),
+                None,
+                anchor
+            )
+            .is_ok());
     }
 }
