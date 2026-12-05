@@ -690,6 +690,63 @@ mod tests {
         Ok(())
     }
 
+    /// The LOTUS and legacy serializers are not implemented in this crate
+    /// yet (SIGHASH_LOTUS preimages are owned by DEV-354), so the remaining
+    /// DEV-451 digest vectors — LOTUS ALL|LOTUS ± ACP, the LOTUS taproot
+    /// exec-data pair, and legacy ALL ± anchor (`lotusd
+    /// src/test/chain_anchor_tests.cpp`) — have nothing to compare against
+    /// here. This pins the honest surface in the meantime: both entry
+    /// points refuse those variants with [`SignError::InvalidSigHashType`]
+    /// instead of silently emitting a BIP143 preimage for a LOTUS or legacy
+    /// sighash type, so no wrong ADR 004 digest can pass unnoticed.
+    #[test]
+    fn test_adr004_lotus_and_legacy_serializers_are_not_implemented() {
+        use crate::{SigHashTypeInputs, SigHashTypeOutputs, SigHashTypeVariant};
+
+        let anchor = [0xab; 32];
+        let mut unsigned_tx = UnsignedTx::new(adr004_vector_tx());
+        let input = unsigned_tx.input_at(0);
+
+        let unsupported_types = [
+            // ALL|LOTUS with the chain fork id, plain and ACP.
+            SigHashType {
+                variant: SigHashTypeVariant::Lotus,
+                input_type: SigHashTypeInputs::Fixed,
+                output_type: SigHashTypeOutputs::All,
+                fork_value: CHAIN_FORK_ID,
+            },
+            SigHashType {
+                variant: SigHashTypeVariant::Lotus,
+                input_type: SigHashTypeInputs::AnyoneCanPay,
+                output_type: SigHashTypeOutputs::All,
+                fork_value: CHAIN_FORK_ID,
+            },
+            // Legacy ALL without a fork id, as the DEV-451 legacy vectors
+            // use it.
+            SigHashType {
+                variant: SigHashTypeVariant::Legacy,
+                input_type: SigHashTypeInputs::Fixed,
+                output_type: SigHashTypeOutputs::All,
+                fork_value: 0,
+            },
+        ];
+        for sighash_type in unsupported_types {
+            match input.sighash_preimage(sighash_type, None) {
+                Err(SignError::InvalidSigHashType(refused)) => {
+                    assert_eq!(refused, sighash_type)
+                }
+                result => panic!("Unexpected: {result:?}"),
+            }
+            // Refused under the anchor rules too.
+            match input.sighash_preimage_adr004(sighash_type, None, anchor) {
+                Err(SignError::InvalidSigHashType(refused)) => {
+                    assert_eq!(refused, sighash_type)
+                }
+                result => panic!("Unexpected: {result:?}"),
+            }
+        }
+    }
+
     /// ADR 004, rule 3: while the anchor rules are active, base sighash
     /// types NONE and SINGLE (with or without ANYONECANPAY) are refused,
     /// naming the rule; ALL and ALL|ANYONECANPAY keep working.

@@ -97,4 +97,44 @@ mod tests {
             result => panic!("Unexpected: {result:?}"),
         }
     }
+
+    /// ADR 004 through the signatory boundary: the P2TR key-path signatory
+    /// does not implement `sign_input_adr004`, so it takes the default trait
+    /// method, which refuses with [`SignError::Adr004UnsupportedSignatory`]
+    /// — naming the gap in its exact error text — rather than silently
+    /// signing an un-anchored preimage while the chain enforces ADR 004.
+    #[test]
+    fn test_p2tr_signatory_adr004_unsupported_error_text() {
+        let seckey = SecKey::new_unchecked([1; 32]);
+        let internal_pubkey = PubKey::new_unchecked([2; 33]);
+        let signatory = P2TRKeyPathSignatory::new(seckey, internal_pubkey);
+
+        let tx = UnhashedTx {
+            version: 1,
+            inputs: vec![TxInput {
+                prev_out: OutPoint::default(),
+                script: Script::default(),
+                sequence: SequenceNo::finalized(),
+                sign_data: Some(SignData::new(vec![SignField::Value(12345)])),
+            }],
+            outputs: vec![TxOutput::default()],
+            lock_time: 0,
+        };
+        let mut unsigned_tx = UnsignedTx::new(tx);
+        match signatory.sign_input_adr004(&DummyEcc, unsigned_tx.input_at(0), [0xcd; 32]) {
+            Err(BitcoinSuiteError::Sign(SignError::Adr004UnsupportedSignatory)) => {}
+            result => panic!("Unexpected: {result:?}"),
+        }
+
+        // The exact error text, both unwrapped and as surfaced through
+        // BitcoinSuiteError.
+        assert_eq!(
+            SignError::Adr004UnsupportedSignatory.to_string(),
+            "Signatory does not support ADR 004 chain-anchor signing"
+        );
+        assert_eq!(
+            BitcoinSuiteError::Sign(SignError::Adr004UnsupportedSignatory).to_string(),
+            "Sign error: Signatory does not support ADR 004 chain-anchor signing"
+        );
+    }
 }
