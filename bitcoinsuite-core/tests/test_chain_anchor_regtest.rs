@@ -14,9 +14,9 @@
 //! ```
 //!
 //! Env overrides:
-//! - `LOTUSD_BIN`: lotusd binary
-//!   (default: `/home/matthew/Documents/Code/lotusia/lotusd-dev-456/build-gcc14/src/lotusd`)
-//! - `DEV458_RPC_PORT`: RPC port (default: 40300 + pid % 2000)
+//! - `LOTUSD_BIN`: lotusd binary (required; the test skips with a message
+//!   when unset — e.g. `/home/matthew/Documents/Code/lotusia/lotusd-dev-456/build-gcc14/src/lotusd`)
+//! - `LOTUSD_RPC_PORT`: RPC port (default: 40300 + pid % 2000)
 
 use bitcoinsuite_core::{
     ecc::{Ecc, PubKey, SecKey},
@@ -34,21 +34,26 @@ use std::{
     time::{Duration, Instant},
 };
 
-const RPC_USER: &str = "dev458";
-const RPC_PASSWORD: &str = "dev458-regtest-password";
-const DEFAULT_LOTUSD_BIN: &str =
-    "/home/matthew/Documents/Code/lotusia/lotusd-dev-456/build-gcc14/src/lotusd";
+const RPC_USER: &str = "regtest";
+const RPC_PASSWORD: &str = "regtest-password";
 const FEE_SATS: i64 = 1_000;
 
-fn lotusd_bin() -> String {
-    if let Ok(path) = std::env::var("LOTUSD_BIN") {
-        return path;
+/// Locate the lotusd binary from the environment. Returns `None` (after
+/// printing a skip message) when `LOTUSD_BIN` is unset; no default path is
+/// embedded, so the test stays machine-agnostic. The binary should be an
+/// ADR 004 build (split marker + chain anchor rules), e.g.
+/// `build-gcc14/src/lotusd` inside a lotusd checkout.
+fn lotusd_bin() -> Option<String> {
+    match std::env::var("LOTUSD_BIN") {
+        Ok(path) => Some(path),
+        Err(_) => {
+            eprintln!(
+                "skipping: set LOTUSD_BIN to an ADR 004 lotusd binary \
+                 (e.g. <lotusd checkout>/build-gcc14/src/lotusd)"
+            );
+            None
+        }
     }
-    assert!(
-        std::path::Path::new(DEFAULT_LOTUSD_BIN).exists(),
-        "lotusd not found at {DEFAULT_LOTUSD_BIN}; set LOTUSD_BIN"
-    );
-    DEFAULT_LOTUSD_BIN.to_string()
 }
 
 /// Kills the node and removes the scratch datadir even when assertions fail.
@@ -94,7 +99,7 @@ fn base64(input: &[u8]) -> String {
 fn rpc(port: u16, method: &str, params: Value) -> Result<Value, String> {
     let body = json!({
         "jsonrpc": "1.0",
-        "id": "dev458",
+        "id": "regtest",
         "method": method,
         "params": params,
     })
@@ -190,13 +195,16 @@ fn build_spend(
 #[test]
 #[ignore]
 fn test_chain_anchor_regtest_acceptance() -> Result<(), Box<dyn std::error::Error>> {
-    let lotusd_bin = lotusd_bin();
-    let rpc_port: u16 = std::env::var("DEV458_RPC_PORT")
+    let Some(lotusd_bin) = lotusd_bin() else {
+        return Ok(());
+    };
+    let rpc_port: u16 = std::env::var("LOTUSD_RPC_PORT")
         .ok()
         .and_then(|port| port.parse().ok())
         .unwrap_or(40300 + (std::process::id() % 2000) as u16);
     let p2p_port = rpc_port + 1;
-    let datadir = std::env::temp_dir().join(format!("dev458-regtest-{}", std::process::id()));
+    let datadir =
+        std::env::temp_dir().join(format!("chain-anchor-regtest-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&datadir);
     std::fs::create_dir_all(&datadir)?;
 
