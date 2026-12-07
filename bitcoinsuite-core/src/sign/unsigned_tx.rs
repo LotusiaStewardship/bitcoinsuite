@@ -91,15 +91,15 @@ impl<'tx> UnsignedTxInput<'tx> {
     /// end of the preimage, after the sighash type, mirroring lotusd's
     /// `SignatureHashBIP143`. With a non-null anchor, base sighash types
     /// NONE and SINGLE (with or without ANYONECANPAY) are refused with
-    /// [`SignError::Adr004RefusedSigHashType`] (ADR 004, rule 3).
-    pub fn sighash_preimage_adr004(
+    /// [`SignError::ChainAnchorRuleRefusedSigHashType`] (ADR 004, rule 3).
+    pub fn sighash_preimage_chain_anchor(
         &self,
         sig_hash_type: SigHashType,
         codesep_idx: Option<usize>,
         chain_anchor: [u8; 32],
     ) -> Result<SighashPreimage> {
-        if !sig_hash_type.adr004_allowed() {
-            return Err(SignError::Adr004RefusedSigHashType(sig_hash_type));
+        if !sig_hash_type.chain_anchor_rule_allowed() {
+            return Err(SignError::ChainAnchorRuleRefusedSigHashType(sig_hash_type));
         }
         self.sighash_preimage_impl(sig_hash_type, codesep_idx, Some(chain_anchor))
     }
@@ -199,8 +199,8 @@ fn calc_outputs_hash(tx: &UnhashedTx) -> Sha256d {
 #[cfg(test)]
 mod tests {
     use crate::{
-        CHAIN_FORK_ID, Hashed, OutPoint, Script, SequenceNo, Sha256d, ShaRmd160, SigHashType,
-        SignData, SignError, SignField, TxInput, TxOutput, UnhashedTx, UnsignedTx,
+        Hashed, OutPoint, Script, SequenceNo, Sha256d, ShaRmd160, SigHashType, SignData, SignError,
+        SignField, TxInput, TxOutput, UnhashedTx, UnsignedTx, CHAIN_FORK_ID,
     };
 
     #[test]
@@ -564,7 +564,7 @@ mod tests {
     /// The Lotusia mainnet chain anchor (ADR 004, rule 2): the block at
     /// height 1,428,771, in display (RPC) order. Internal byte order — the
     /// order appended to the preimage — is the reverse.
-    const ADR004_ANCHOR_HEX: &str =
+    const CHAIN_ANCHOR_HEX: &str =
         "00000000004111e12901565a58cf742179df60679dba1c47696ba0cff0f6927c";
 
     /// The DEV-451 digest-vector fixture: version 2, one P2PKH input worth
@@ -573,7 +573,7 @@ mod tests {
     /// P2PKH of twenty 0x03 bytes), and the ADR 004 split marker (-2
     /// satoshis) last. Published by DEV-451 in lotusd's
     /// `src/test/chain_anchor_tests.cpp`.
-    fn adr004_vector_tx() -> UnhashedTx {
+    fn chain_anchor_vector_tx() -> UnhashedTx {
         UnhashedTx {
             version: 2,
             inputs: vec![TxInput {
@@ -617,10 +617,10 @@ mod tests {
     /// digests are in display order; `Sha256d::digest(..).to_hex_be()` also
     /// returns display order.
     #[test]
-    fn test_adr004_bip143_digest_vectors() -> Result<(), Box<dyn std::error::Error>> {
+    fn test_chain_anchor_bip143_digest_vectors() -> Result<(), Box<dyn std::error::Error>> {
         use crate::sign::tx_builder::{split_marker_script, SPLIT_MARKER_VALUE};
 
-        let anchor = Sha256d::from_hex_be(ADR004_ANCHOR_HEX)?;
+        let anchor = Sha256d::from_hex_be(CHAIN_ANCHOR_HEX)?;
         let mut anchor_bytes = [0u8; 32];
         anchor_bytes.copy_from_slice(anchor.byte_array());
 
@@ -652,15 +652,15 @@ mod tests {
                 "0234c1b52c522fb1d6de324265b1eae89352c4e64f925c7702feae15d0cb9bca",
             ),
         ];
-        for (sighash_type, expected_adr003, expected_adr004) in sighash_types {
-            let mut unsigned_tx = UnsignedTx::new(adr004_vector_tx());
+        for (sighash_type, expected_unanchored, expected_anchored) in sighash_types {
+            let mut unsigned_tx = UnsignedTx::new(chain_anchor_vector_tx());
             let input = unsigned_tx.input_at(0);
 
             // ADR 003 (no anchor): byte-identical to the pre-anchor rules.
             let preimage = input.sighash_preimage(sighash_type, None)?.bytes;
             assert_eq!(
                 Sha256d::digest(preimage.clone()).to_hex_be(),
-                expected_adr003,
+                expected_unanchored,
             );
             // Trailing sighash type, serialized little-endian over the full
             // 32-bit value (fork value 0x4c4f54 in the top 24 bits).
@@ -671,19 +671,22 @@ mod tests {
 
             // ADR 004: the anchor is the final 32 bytes, after the sighash
             // type.
-            let preimage_adr004 = input
-                .sighash_preimage_adr004(sighash_type, None, anchor_bytes)?
+            let preimage_anchored = input
+                .sighash_preimage_chain_anchor(sighash_type, None, anchor_bytes)?
                 .bytes;
-            assert_eq!(preimage_adr004.len(), preimage.len() + 32);
+            assert_eq!(preimage_anchored.len(), preimage.len() + 32);
             assert_eq!(
-                &preimage_adr004[..preimage.len()],
+                &preimage_anchored[..preimage.len()],
                 &preimage[..],
-                "ADR 004 preimage must extend the ADR 003 preimage"
+                "the anchored preimage must extend the unanchored preimage"
             );
-            assert_eq!(&preimage_adr004[preimage_adr004.len() - 32..], &anchor_bytes[..]);
             assert_eq!(
-                Sha256d::digest(preimage_adr004).to_hex_be(),
-                expected_adr004,
+                &preimage_anchored[preimage_anchored.len() - 32..],
+                &anchor_bytes[..]
+            );
+            assert_eq!(
+                Sha256d::digest(preimage_anchored).to_hex_be(),
+                expected_anchored,
             );
         }
 
@@ -700,11 +703,11 @@ mod tests {
     /// instead of silently emitting a BIP143 preimage for a LOTUS or legacy
     /// sighash type, so no wrong ADR 004 digest can pass unnoticed.
     #[test]
-    fn test_adr004_lotus_and_legacy_serializers_are_not_implemented() {
+    fn test_chain_anchor_lotus_and_legacy_serializers_are_not_implemented() {
         use crate::{SigHashTypeInputs, SigHashTypeOutputs, SigHashTypeVariant};
 
         let anchor = [0xab; 32];
-        let mut unsigned_tx = UnsignedTx::new(adr004_vector_tx());
+        let mut unsigned_tx = UnsignedTx::new(chain_anchor_vector_tx());
         let input = unsigned_tx.input_at(0);
 
         let unsupported_types = [
@@ -738,7 +741,7 @@ mod tests {
                 result => panic!("Unexpected: {result:?}"),
             }
             // Refused under the anchor rules too.
-            match input.sighash_preimage_adr004(sighash_type, None, anchor) {
+            match input.sighash_preimage_chain_anchor(sighash_type, None, anchor) {
                 Err(SignError::InvalidSigHashType(refused)) => {
                     assert_eq!(refused, sighash_type)
                 }
@@ -751,11 +754,11 @@ mod tests {
     /// types NONE and SINGLE (with or without ANYONECANPAY) are refused,
     /// naming the rule; ALL and ALL|ANYONECANPAY keep working.
     #[test]
-    fn test_adr004_refuses_none_and_single() {
+    fn test_chain_anchor_refuses_none_and_single() {
         use crate::{SigHashTypeInputs, SigHashTypeOutputs, SigHashTypeVariant};
 
         let anchor = [0xab; 32];
-        let mut unsigned_tx = UnsignedTx::new(adr004_vector_tx());
+        let mut unsigned_tx = UnsignedTx::new(chain_anchor_vector_tx());
         let input = unsigned_tx.input_at(0);
 
         for (output_type, input_type) in [
@@ -770,13 +773,13 @@ mod tests {
                 output_type,
                 fork_value: CHAIN_FORK_ID,
             };
-            match input.sighash_preimage_adr004(sighash_type, None, anchor) {
-                Err(SignError::Adr004RefusedSigHashType(refused)) => {
+            match input.sighash_preimage_chain_anchor(sighash_type, None, anchor) {
+                Err(SignError::ChainAnchorRuleRefusedSigHashType(refused)) => {
                     assert_eq!(refused, sighash_type);
                     // The error names the rule.
-                    assert!(SignError::Adr004RefusedSigHashType(sighash_type)
+                    assert!(SignError::ChainAnchorRuleRefusedSigHashType(sighash_type)
                         .to_string()
-                        .contains("ADR 004"));
+                        .contains("chain anchor rule"));
                 }
                 result => panic!("Unexpected: {result:?}"),
             }
@@ -792,11 +795,115 @@ mod tests {
         // the anchor rules (covered by the digest vectors; one sanity check
         // here for the error-free call).
         assert!(input
-            .sighash_preimage_adr004(
+            .sighash_preimage_chain_anchor(
                 SigHashType::ALL_BIP143.with_fork_value(CHAIN_FORK_ID),
                 None,
                 anchor
             )
             .is_ok());
+    }
+
+    /// The vendored conformance vector file: this crate vendors the
+    /// canonical file published in the private monorepo
+    /// (`docs/conformance/split-marker-chain-anchor-vectors.json`)
+    /// verbatim under `tests/vectors/`, pins its monorepo-published
+    /// SHA-256, and cross-checks the four BIP143 vectors this crate
+    /// implements against the same constants pinned by
+    /// `test_chain_anchor_bip143_digest_vectors`.
+    #[test]
+    fn test_chain_anchor_conformance_vector_file() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::sign::tx_builder::{
+            split_marker_script, SPLIT_MARKER_PAYLOAD_HEX, SPLIT_MARKER_VALUE,
+        };
+        use digest::Digest;
+
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/vectors/split-marker-chain-anchor-vectors.json");
+        let bytes = std::fs::read(&path)?;
+
+        // The monorepo-published hash; a canonical-file change must be
+        // re-vendored and re-pinned here.
+        assert_eq!(
+            hex::encode(sha2::Sha256::digest(&bytes)),
+            "ed230402df4ea48cbda891b64ce7c98a77cff8f01f66e44330a03469d848b575",
+        );
+
+        let vectors: serde_json::Value = serde_json::from_slice(&bytes)?;
+
+        // The file's fixture is the fixture this crate already pins.
+        let fixture = &vectors["fixture"];
+        assert_eq!(fixture["version"], 2);
+        assert_eq!(
+            fixture["inputs"][0]["prevout_txid"],
+            "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20"
+        );
+        assert_eq!(fixture["inputs"][0]["prevout_index"], 0);
+        assert_eq!(
+            fixture["inputs"][0]["prevout_script_hex"],
+            Script::p2pkh(&ShaRmd160::new([0x01; 20])).hex(),
+        );
+        assert_eq!(fixture["inputs"][0]["amount_sats"], 100_000_000);
+        assert_eq!(fixture["inputs"][0]["sequence"], "0xffffffff");
+        assert_eq!(fixture["outputs"][2]["value_sats"], SPLIT_MARKER_VALUE);
+        assert_eq!(
+            fixture["outputs"][2]["script_hex"],
+            split_marker_script().hex(),
+        );
+        assert_eq!(fixture["locktime"], 0);
+
+        // Anchors: the mainnet anchor this crate pins is the file's
+        // mainnet anchor; testnet and regtest anchor at their genesis.
+        assert_eq!(vectors["anchors"]["mainnet"]["height"], 1_428_771);
+        assert_eq!(
+            vectors["anchors"]["mainnet"]["hex_display"],
+            CHAIN_ANCHOR_HEX
+        );
+        assert_eq!(vectors["anchors"]["testnet"]["height"], 0);
+        assert_eq!(vectors["anchors"]["regtest"]["height"], 0);
+
+        // The marker template matches the crate's constants.
+        assert_eq!(
+            vectors["marker"]["script_hex"],
+            "76a9143cef0aa1e78a891f8aa34e08831605e085fbc67488ac"
+        );
+        assert_eq!(vectors["marker"]["value_sats"], SPLIT_MARKER_VALUE);
+        assert_eq!(vectors["marker"]["position"], "last");
+        assert_eq!(vectors["marker"]["payload_hex"], SPLIT_MARKER_PAYLOAD_HEX);
+
+        // The four implemented BIP143 digests must equal the constants
+        // pinned by test_chain_anchor_bip143_digest_vectors.
+        let expected: &[(&str, &str)] = &[
+            (
+                "bip143-all-forkid-without-anchor",
+                "d6393db8a867e934da37aa56bb5bc587f6e83c704ecec8f756ef70447f014de6",
+            ),
+            (
+                "bip143-all-forkid-with-anchor",
+                "78344d898c9ea04c5ca6d7f6bd5d97578cc648cb47d43632e36ad6236944396c",
+            ),
+            (
+                "bip143-all-forkid-acp-without-anchor",
+                "311438a003b3a4755667226cd1768e60385ee6be9a0013b1fb729564d630839b",
+            ),
+            (
+                "bip143-all-forkid-acp-with-anchor",
+                "0234c1b52c522fb1d6de324265b1eae89352c4e64f925c7702feae15d0cb9bca",
+            ),
+        ];
+        assert_eq!(vectors["vectors"].as_array().map(Vec::len), Some(12));
+        for (id, digest_display) in expected {
+            let entry = vectors["vectors"]
+                .as_array()
+                .expect("vectors array")
+                .iter()
+                .find(|entry| entry["id"] == *id)
+                .unwrap_or_else(|| panic!("vector {id} missing from the file"));
+            assert_eq!(
+                entry["digest_display"], *digest_display,
+                "vector {id} disagrees with the pinned constant"
+            );
+        }
+
+        Ok(())
     }
 }

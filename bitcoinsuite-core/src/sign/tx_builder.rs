@@ -15,8 +15,7 @@ pub const SPLIT_MARKER_VALUE: i64 = -2;
 /// The split marker scriptPubKey: the fixed 25-byte P2PKH script
 /// `OP_DUP OP_HASH160 <payload> OP_EQUALVERIFY OP_CHECKSIG`, where the
 /// payload is HASH160 of the chain's split block marker string (ADR 004).
-pub const SPLIT_MARKER_SCRIPT_HEX: &str =
-    "76a9143cef0aa1e78a891f8aa34e08831605e085fbc67488ac";
+pub const SPLIT_MARKER_SCRIPT_HEX: &str = "76a9143cef0aa1e78a891f8aa34e08831605e085fbc67488ac";
 
 /// The HASH160 payload carried by the split marker scriptPubKey.
 pub const SPLIT_MARKER_PAYLOAD_HEX: &str = "3cef0aa1e78a891f8aa34e08831605e085fbc674";
@@ -113,6 +112,16 @@ impl TxBuilder {
         for (output_idx, builder_output) in builder_outputs.into_iter().enumerate() {
             match builder_output {
                 TxBuilderOutput::Fixed(output) => {
+                    // A negative value is outside the money range: lotusd's
+                    // CheckTransactionCommon refuses every negative output
+                    // whose script is not the marker script
+                    // (`bad-txns-vout-negative`). The marker itself is the
+                    // only negative output accepted here; a marker script
+                    // with any other value falls through to the shape rules
+                    // below, which refuse it with SplitMarkerInvalid.
+                    if output.value < 0 && !is_split_marker_script(&output.script) {
+                        return Err(SignError::NegativeOutputValue(output.value));
+                    }
                     // The split marker (ADR 004, rule 1) carries -2
                     // satoshis, outside the money range: it is excluded from
                     // the value sum, matching lotusd's GetValueOut skip.
@@ -172,9 +181,9 @@ impl TxBuilder {
     /// internal byte order) is appended to every preimage (rule 2) and base
     /// sighash types NONE / SINGLE are refused (rule 3). Every signatory in
     /// the builder must support ADR 004, or signing fails with
-    /// [`SignError::Adr004UnsupportedSignatory`] — the anchor is never
+    /// [`SignError::ChainAnchorRuleUnsupportedSignatory`] — the anchor is never
     /// silently dropped.
-    pub fn sign_adr004(
+    pub fn sign_with_chain_anchor(
         self,
         ecc: &dyn Ecc,
         fee_per_kb: i64,
@@ -192,9 +201,11 @@ impl TxBuilder {
         chain_anchor: Option<[u8; 32]>,
     ) -> std::result::Result<(), BitcoinSuiteError> {
         match (signatory, chain_anchor) {
-            (Some(signatory), Some(chain_anchor)) => {
-                signatory.sign_input_adr004(ecc, unsigned_tx.input_at(input_idx), chain_anchor)
-            }
+            (Some(signatory), Some(chain_anchor)) => signatory.sign_input_chain_anchor(
+                ecc,
+                unsigned_tx.input_at(input_idx),
+                chain_anchor,
+            ),
             (Some(signatory), None) => signatory.sign_input(ecc, unsigned_tx.input_at(input_idx)),
             (None, _) => Ok(()),
         }
@@ -227,7 +238,13 @@ impl TxBuilder {
                 lock_time: self.lock_time,
             });
             for (input_idx, signatory) in signatories.iter().enumerate() {
-                Self::sign_input_at(signatory, &DummyEcc, &mut dummy_unsigned_tx, input_idx, chain_anchor)?;
+                Self::sign_input_at(
+                    signatory,
+                    &DummyEcc,
+                    &mut dummy_unsigned_tx,
+                    input_idx,
+                    chain_anchor,
+                )?;
             }
             let mut tx_size = dummy_unsigned_tx.tx().ser().len();
             let mut tx_fee = tx_size as i64 * fee_per_kb / 1000;
@@ -298,14 +315,14 @@ impl TxBuilderInput {
 
 #[cfg(test)]
 mod tests {
+    use crate::sign::tx_builder::{
+        is_split_marker_output, split_marker_script, SPLIT_MARKER_SCRIPT_HEX, SPLIT_MARKER_VALUE,
+    };
     use crate::{
         ecc::{DummyEcc, Ecc},
         BitcoinCode, BitcoinSuiteError, OutPoint, P2PKHSignatory, Result, Script, SequenceNo,
-        SigHashType, SignData, SignError, SignField, Signatory, TxBuilder, TxBuilderInput,
-        TxBuilderOutput, TxInput, TxOutput, UnhashedTx, UnsignedTxInput,
-    };
-    use crate::sign::tx_builder::{
-        is_split_marker_output, split_marker_script, SPLIT_MARKER_SCRIPT_HEX, SPLIT_MARKER_VALUE,
+        ShaRmd160, SigHashType, SignData, SignError, SignField, Signatory, TxBuilder,
+        TxBuilderInput, TxBuilderOutput, TxInput, TxOutput, UnhashedTx, UnsignedTxInput,
     };
 
     pub struct ConstSignatory(Script);
@@ -515,10 +532,7 @@ mod tests {
         // any sum.
         assert_eq!(signed_tx.outputs[2].value, SPLIT_MARKER_VALUE);
         assert!(is_split_marker_output(&signed_tx.outputs[2]));
-        assert_eq!(
-            signed_tx.outputs[2].script.hex(),
-            SPLIT_MARKER_SCRIPT_HEX
-        );
+        assert_eq!(signed_tx.outputs[2].script.hex(), SPLIT_MARKER_SCRIPT_HEX);
         assert_ne!(signed_tx.outputs[1].value, SPLIT_MARKER_VALUE);
 
         // A marker-shaped Fixed output is skipped from the sum too.
@@ -622,13 +636,13 @@ mod tests {
     }
 
     /// A const signatory that supports ADR 004 (same script either way).
-    struct ConstSignatoryAdr004(Script);
-    impl Signatory for ConstSignatoryAdr004 {
+    struct ConstChainAnchorSignatory(Script);
+    impl Signatory for ConstChainAnchorSignatory {
         fn sign_input<'tx>(&self, _: &dyn Ecc, mut input: UnsignedTxInput<'tx>) -> Result<()> {
             *input.input_script_mut() = self.0.clone();
             Ok(())
         }
-        fn sign_input_adr004<'tx>(
+        fn sign_input_chain_anchor<'tx>(
             &self,
             _: &dyn Ecc,
             mut input: UnsignedTxInput<'tx>,
@@ -639,7 +653,7 @@ mod tests {
         }
     }
 
-    fn adr004_builder() -> TxBuilder {
+    fn chain_anchor_builder() -> TxBuilder {
         TxBuilder {
             version: 1,
             inputs: vec![TxBuilderInput::from_input(TxInput {
@@ -659,16 +673,17 @@ mod tests {
         }
     }
 
-    /// sign_adr004 signs the anchored transaction (marker stays last, sums
+    /// sign_with_chain_anchor signs the anchored transaction (marker stays last, sums
     /// unchanged); a signatory without ADR 004 support refuses rather than
     /// silently dropping the anchor.
     #[test]
-    fn test_sign_adr004() -> Result<()> {
+    fn test_sign_with_chain_anchor() -> Result<()> {
         // ADR 004-capable signatory: signs, marker last.
-        let mut tx_builder = adr004_builder();
+        let mut tx_builder = chain_anchor_builder();
         let script = Script::from_slice(&[0; 8]);
-        *tx_builder.inputs[0].signatory_mut() = Some(Box::new(ConstSignatoryAdr004(script.clone())));
-        let signed_tx = tx_builder.sign_adr004(&DummyEcc, 1000, 546, [0xab; 32])?;
+        *tx_builder.inputs[0].signatory_mut() =
+            Some(Box::new(ConstChainAnchorSignatory(script.clone())));
+        let signed_tx = tx_builder.sign_with_chain_anchor(&DummyEcc, 1000, 546, [0xab; 32])?;
         assert_eq!(signed_tx.inputs[0].script, script);
         assert_eq!(signed_tx.outputs.len(), 2);
         assert_eq!(signed_tx.outputs[1].value, SPLIT_MARKER_VALUE);
@@ -676,24 +691,23 @@ mod tests {
 
         // Signatory without ADR 004 support: refused, not silently signed
         // without the anchor.
-        let mut tx_builder = adr004_builder();
-        *tx_builder.inputs[0].signatory_mut() = Some(Box::new(ConstSignatory(Script::from_slice(
-            &[0; 8],
-        ))));
-        match tx_builder.sign_adr004(&DummyEcc, 1000, 546, [0xab; 32]) {
-            Err(BitcoinSuiteError::Sign(SignError::Adr004UnsupportedSignatory)) => {}
+        let mut tx_builder = chain_anchor_builder();
+        *tx_builder.inputs[0].signatory_mut() =
+            Some(Box::new(ConstSignatory(Script::from_slice(&[0; 8]))));
+        match tx_builder.sign_with_chain_anchor(&DummyEcc, 1000, 546, [0xab; 32]) {
+            Err(BitcoinSuiteError::Sign(SignError::ChainAnchorRuleUnsupportedSignatory)) => {}
             result => panic!("Unexpected: {result:?}"),
         }
 
         // NONE/SINGLE signatories are refused under ADR 004 (rule 3).
-        let mut tx_builder = adr004_builder();
+        let mut tx_builder = chain_anchor_builder();
         *tx_builder.inputs[0].signatory_mut() = Some(Box::new(P2PKHSignatory {
             seckey: crate::ecc::SecKey::new_unchecked([1; 32]),
             pubkey: crate::ecc::PubKey::new_unchecked([2; 33]),
             sig_hash_type: crate::SigHashType::NONE_BIP143,
         }));
-        match tx_builder.sign_adr004(&DummyEcc, 1000, 546, [0xab; 32]) {
-            Err(BitcoinSuiteError::Sign(SignError::Adr004RefusedSigHashType(refused))) => {
+        match tx_builder.sign_with_chain_anchor(&DummyEcc, 1000, 546, [0xab; 32]) {
+            Err(BitcoinSuiteError::Sign(SignError::ChainAnchorRuleRefusedSigHashType(refused))) => {
                 assert_eq!(refused, crate::SigHashType::NONE_BIP143);
             }
             result => panic!("Unexpected: {result:?}"),
@@ -701,13 +715,62 @@ mod tests {
 
         // The plain sign() path is unchanged: an ADR 004-capable signatory
         // still signs without the anchor, and the marker stays last.
-        let mut tx_builder = adr004_builder();
-        *tx_builder.inputs[0].signatory_mut() = Some(Box::new(ConstSignatoryAdr004(Script::from_slice(
-            &[0; 8],
-        ))));
+        let mut tx_builder = chain_anchor_builder();
+        *tx_builder.inputs[0].signatory_mut() = Some(Box::new(ConstChainAnchorSignatory(
+            Script::from_slice(&[0; 8]),
+        )));
         let signed_tx = tx_builder.sign(&DummyEcc, 1000, 546)?;
         assert_eq!(signed_tx.outputs.len(), 2);
         assert_eq!(signed_tx.outputs[1].value, SPLIT_MARKER_VALUE);
+        Ok(())
+    }
+
+    /// The builder refuses a negative value on any output whose script is
+    /// not the marker script (lotusd's `bad-txns-vout-negative`), and keeps
+    /// accepting the split marker (-2 on the exact marker script, last).
+    #[test]
+    fn test_sign_refuses_negative_output_value() -> Result<()> {
+        let input = TxInput {
+            prev_out: OutPoint::default(),
+            script: Script::default(),
+            sequence: SequenceNo::finalized(),
+            sign_data: Some(SignData::new(vec![SignField::Value(10000)])),
+        };
+        let script = Script::from_slice(&[0; 8]);
+
+        // A -1000 satoshi P2PKH output is refused at build time.
+        let mut tx_builder = TxBuilder {
+            version: 1,
+            inputs: vec![TxBuilderInput::from_input(input.clone())],
+            outputs: vec![TxBuilderOutput::Fixed(TxOutput {
+                value: -1000,
+                script: Script::p2pkh(&ShaRmd160::new([0x04; 20])),
+            })],
+            lock_time: 0,
+        };
+        *tx_builder.inputs[0].signatory_mut() = Some(Box::new(ConstSignatory(script.clone())));
+        match tx_builder.sign(&DummyEcc, 1000, 546) {
+            Err(BitcoinSuiteError::Sign(SignError::NegativeOutputValue(-1000))) => {}
+            result => panic!("Unexpected: {result:?}"),
+        }
+
+        // The marker (-2, exact marker script, last) is accepted.
+        let mut tx_builder = TxBuilder {
+            version: 1,
+            inputs: vec![TxBuilderInput::from_input(input)],
+            outputs: vec![
+                TxBuilderOutput::Fixed(TxOutput {
+                    value: 2000,
+                    script: Script::from_slice(&[0x51]),
+                }),
+                TxBuilderOutput::SplitMarker,
+            ],
+            lock_time: 0,
+        };
+        *tx_builder.inputs[0].signatory_mut() = Some(Box::new(ConstSignatory(script)));
+        let signed_tx = tx_builder.sign(&DummyEcc, 1000, 546)?;
+        assert_eq!(signed_tx.outputs.len(), 2);
+        assert!(is_split_marker_output(&signed_tx.outputs[1]));
         Ok(())
     }
 }

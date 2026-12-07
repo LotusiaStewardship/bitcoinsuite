@@ -105,9 +105,9 @@ impl SigHashType {
     /// base types ALL and ALL|ANYONECANPAY are accepted. NONE and SINGLE are
     /// refused because such signatures would remain valid after the split
     /// marker output is deleted from a transaction. Enforced by
-    /// [`crate::UnsignedTxInput::sighash_preimage_adr004`]; signing without
+    /// [`crate::UnsignedTxInput::sighash_preimage_chain_anchor`]; signing without
     /// the anchor keeps the pre-ADR 004 behavior.
-    pub fn adr004_allowed(&self) -> bool {
+    pub fn chain_anchor_rule_allowed(&self) -> bool {
         matches!(self.output_type, SigHashTypeOutputs::All)
     }
 
@@ -359,16 +359,16 @@ mod tests {
     /// while the chain anchor rules are active; NONE and SINGLE are refused
     /// for every algorithm variant.
     #[test]
-    fn test_sighash_adr004_allowed() {
-        assert!(SigHashType::ALL_BIP143.adr004_allowed());
-        assert!(SigHashType::ALL_BIP143_ANYONECANPAY.adr004_allowed());
-        assert!(SigHashType::ALL_LOTUS.adr004_allowed());
+    fn test_sighash_chain_anchor_rule_allowed() {
+        assert!(SigHashType::ALL_BIP143.chain_anchor_rule_allowed());
+        assert!(SigHashType::ALL_BIP143_ANYONECANPAY.chain_anchor_rule_allowed());
+        assert!(SigHashType::ALL_LOTUS.chain_anchor_rule_allowed());
         assert!(SigHashType::ALL_BIP143
             .with_fork_value(crate::CHAIN_FORK_ID)
-            .adr004_allowed());
+            .chain_anchor_rule_allowed());
         assert!(SigHashType::ALL_BIP143_ANYONECANPAY
             .with_fork_value(crate::CHAIN_FORK_ID)
-            .adr004_allowed());
+            .chain_anchor_rule_allowed());
         for legacy_all in [
             SigHashType {
                 variant: SigHashTypeVariant::Legacy,
@@ -383,7 +383,7 @@ mod tests {
                 fork_value: 0,
             },
         ] {
-            assert!(legacy_all.adr004_allowed());
+            assert!(legacy_all.chain_anchor_rule_allowed());
         }
         for refused in [
             SigHashType::NONE_BIP143,
@@ -395,7 +395,7 @@ mod tests {
             SigHashType::NONE_BIP143_ANYONECANPAY.with_fork_value(crate::CHAIN_FORK_ID),
             SigHashType::SINGLE_BIP143_ANYONECANPAY.with_fork_value(crate::CHAIN_FORK_ID),
         ] {
-            assert!(!refused.adr004_allowed());
+            assert!(!refused.chain_anchor_rule_allowed());
         }
     }
 }

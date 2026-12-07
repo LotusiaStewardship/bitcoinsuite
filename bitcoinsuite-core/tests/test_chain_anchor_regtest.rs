@@ -10,7 +10,7 @@
 //! ```sh
 //! RUSTUP_TOOLCHAIN=1.99.0 CC=gcc-14 CXX=g++-14 CXXFLAGS="-include cstdint" \
 //!     cargo test -j 1 -p bitcoinsuite-core \
-//!     --test test_adr004_regtest -- --ignored --nocapture
+//!     --test test_chain_anchor_regtest -- --ignored --nocapture
 //! ```
 //!
 //! Env overrides:
@@ -20,9 +20,9 @@
 
 use bitcoinsuite_core::{
     ecc::{Ecc, PubKey, SecKey},
-    BitcoinCode, Hashed, is_split_marker_output, LotusAddress, Net, OutPoint, P2PKHSignatory,
+    is_split_marker_output, BitcoinCode, Hashed, LotusAddress, Net, OutPoint, P2PKHSignatory,
     Script, SequenceNo, Sha256d, ShaRmd160, SigHashType, SignData, SignField, TxBuilder,
-    TxBuilderInput, TxBuilderOutput, TxInput, TxOutput, SPLIT_MARKER_VALUE, CHAIN_FORK_ID,
+    TxBuilderInput, TxBuilderOutput, TxInput, TxOutput, CHAIN_FORK_ID, SPLIT_MARKER_VALUE,
 };
 use bitcoinsuite_ecc_secp256k1::EccSecp256k1;
 use serde_json::{json, Value};
@@ -189,7 +189,7 @@ fn build_spend(
 
 #[test]
 #[ignore]
-fn test_adr004_regtest_acceptance() -> Result<(), Box<dyn std::error::Error>> {
+fn test_chain_anchor_regtest_acceptance() -> Result<(), Box<dyn std::error::Error>> {
     let lotusd_bin = lotusd_bin();
     let rpc_port: u16 = std::env::var("DEV458_RPC_PORT")
         .ok()
@@ -325,7 +325,7 @@ fn test_adr004_regtest_acceptance() -> Result<(), Box<dyn std::error::Error>> {
         sig_hash_type,
         false,
     )
-    .sign_adr004(&ecc, 1000, 546, anchor_bytes)?;
+    .sign_with_chain_anchor(&ecc, 1000, 546, anchor_bytes)?;
     let unmarked_rejection = match rpc(
         rpc_port,
         "sendrawtransaction",
@@ -341,7 +341,7 @@ fn test_adr004_regtest_acceptance() -> Result<(), Box<dyn std::error::Error>> {
     );
 
     // 2) The marker + anchored spend, built and signed with the crate
-    //    (TxBuilder::sign_adr004, marker last), must be accepted.
+    //    (TxBuilder::sign_with_chain_anchor, marker last), must be accepted.
     let marked = build_spend(
         outpoint,
         value_sat,
@@ -351,16 +351,12 @@ fn test_adr004_regtest_acceptance() -> Result<(), Box<dyn std::error::Error>> {
         sig_hash_type,
         true,
     )
-    .sign_adr004(&ecc, 1000, 546, anchor_bytes)?;
+    .sign_with_chain_anchor(&ecc, 1000, 546, anchor_bytes)?;
     // Shape assertions on the built transaction.
     assert_eq!(marked.version, 2);
     assert_eq!(marked.outputs.last().unwrap().value, SPLIT_MARKER_VALUE);
     assert!(is_split_marker_output(marked.outputs.last().unwrap()));
-    let txid = rpc(
-        rpc_port,
-        "sendrawtransaction",
-        json!([marked.ser().hex()]),
-    )?;
+    let txid = rpc(rpc_port, "sendrawtransaction", json!([marked.ser().hex()]))?;
     println!("accepted txid: {txid}");
     let mempool = rpc(rpc_port, "getrawmempool", json!([]))?;
     assert!(

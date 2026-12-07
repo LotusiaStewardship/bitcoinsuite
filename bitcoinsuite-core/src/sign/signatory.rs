@@ -14,14 +14,14 @@ pub trait Signatory {
     /// The default refuses: a signatory that ignores the anchor would sign
     /// ADR 003 preimages while the chain enforces ADR 004, silently
     /// producing an invalid (and replayable) transaction.
-    fn sign_input_adr004<'tx>(
+    fn sign_input_chain_anchor<'tx>(
         &self,
         ecc: &dyn Ecc,
         input: UnsignedTxInput<'tx>,
         chain_anchor: [u8; 32],
     ) -> Result<()> {
         let _ = (ecc, input, chain_anchor);
-        Err(SignError::Adr004UnsupportedSignatory.into())
+        Err(SignError::ChainAnchorRuleUnsupportedSignatory.into())
     }
 }
 
@@ -45,13 +45,14 @@ impl Signatory for P2PKHSignatory {
         Ok(())
     }
 
-    fn sign_input_adr004<'tx>(
+    fn sign_input_chain_anchor<'tx>(
         &self,
         ecc: &dyn Ecc,
         mut input: UnsignedTxInput<'tx>,
         chain_anchor: [u8; 32],
     ) -> Result<()> {
-        let preimage = input.sighash_preimage_adr004(self.sig_hash_type, None, chain_anchor)?;
+        let preimage =
+            input.sighash_preimage_chain_anchor(self.sig_hash_type, None, chain_anchor)?;
         let sighash = Sha256d::digest(preimage.bytes).byte_array().clone();
         let sig = ecc.schnorr_sign(&self.seckey, sighash);
         let mut sig_flagged = BytesMut::new();
@@ -128,10 +129,14 @@ mod tests {
 
     /// A signatory that does not opt into ADR 004 keeps refusing it: the
     /// default trait method must not silently drop the anchor.
-    struct NoAdr004Signatory;
+    struct NoChainAnchorSignatory;
 
-    impl Signatory for NoAdr004Signatory {
-        fn sign_input<'tx>(&self, _: &dyn Ecc, mut input: UnsignedTxInput<'tx>) -> crate::Result<()> {
+    impl Signatory for NoChainAnchorSignatory {
+        fn sign_input<'tx>(
+            &self,
+            _: &dyn Ecc,
+            mut input: UnsignedTxInput<'tx>,
+        ) -> crate::Result<()> {
             *input.input_script_mut() = Script::from_slice(&[0x51]);
             Ok(())
         }
@@ -141,7 +146,7 @@ mod tests {
     /// the rule-naming error; ALL signs as usual (same script shape, just
     /// anchored preimages).
     #[test]
-    fn test_p2pkh_signatory_adr004() -> Result<(), Box<dyn std::error::Error>> {
+    fn test_p2pkh_signatory_chain_anchor() -> Result<(), Box<dyn std::error::Error>> {
         use crate::{SignData, SignField, TxInput, TxOutput, UnhashedTx, UnsignedTx};
 
         let ecc = DummyEcc;
@@ -177,8 +182,10 @@ mod tests {
                 sig_hash_type,
             };
             let mut unsigned_tx = UnsignedTx::new(tx.clone());
-            match signatory.sign_input_adr004(&ecc, unsigned_tx.input_at(0), anchor) {
-                Err(BitcoinSuiteError::Sign(SignError::Adr004RefusedSigHashType(refused))) => {
+            match signatory.sign_input_chain_anchor(&ecc, unsigned_tx.input_at(0), anchor) {
+                Err(BitcoinSuiteError::Sign(SignError::ChainAnchorRuleRefusedSigHashType(
+                    refused,
+                ))) => {
                     assert_eq!(refused, sig_hash_type);
                 }
                 result => panic!("Unexpected: {result:?}"),
@@ -193,19 +200,19 @@ mod tests {
         };
         let mut unsigned_tx = UnsignedTx::new(tx.clone());
         signatory
-            .sign_input_adr004(&ecc, unsigned_tx.input_at(0), anchor)
+            .sign_input_chain_anchor(&ecc, unsigned_tx.input_at(0), anchor)
             .unwrap();
         let input = &unsigned_tx.tx().inputs[0];
-        let expected_script = Script::from_slice(
-            &[[65].as_ref(), &[0; 64], &[0x41], &[33], &[2; 33]].concat(),
-        );
+        let expected_script =
+            Script::from_slice(&[[65].as_ref(), &[0; 64], &[0x41], &[33], &[2; 33]].concat());
         assert_eq!(input.script, expected_script);
 
         // The default trait method refuses for signatories without ADR 004
         // support.
         let mut unsigned_tx = UnsignedTx::new(tx);
-        match NoAdr004Signatory.sign_input_adr004(&ecc, unsigned_tx.input_at(0), anchor) {
-            Err(BitcoinSuiteError::Sign(SignError::Adr004UnsupportedSignatory)) => {}
+        match NoChainAnchorSignatory.sign_input_chain_anchor(&ecc, unsigned_tx.input_at(0), anchor)
+        {
+            Err(BitcoinSuiteError::Sign(SignError::ChainAnchorRuleUnsupportedSignatory)) => {}
             result => panic!("Unexpected: {result:?}"),
         }
         Ok(())
