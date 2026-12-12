@@ -24,6 +24,11 @@ pub enum SignError {
     InvalidScriptEncoding,
     #[error("Multiple leftover outputs not supported")]
     MultipleLeftover,
+    #[error(
+        "Output value {0} is negative: only the split marker (-2 satoshis on \
+             the marker script) may carry a negative value"
+    )]
+    NegativeOutputValue(i64),
     #[error("Inputs ({input_sum}) can only pay for {max_fee} fees, but {required_fee} required")]
     InsufficientInputsForFee {
         input_sum: i64,
@@ -32,6 +37,18 @@ pub enum SignError {
     },
     #[error("OP_CODESEPARATOR #{0} not found")]
     CodesepNotFound(usize),
+    #[error(
+        "Sighash type {0} is refused by the chain anchor rule: only ALL and \
+             ALL|ANYONECANPAY are valid while the chain anchor rules are active"
+    )]
+    ChainAnchorRuleRefusedSigHashType(SigHashType),
+    #[error("Signatory does not support chain anchor signing")]
+    ChainAnchorRuleUnsupportedSignatory,
+    #[error(
+        "Split marker output must be the last output with a value of -2 \
+             satoshis"
+    )]
+    SplitMarkerInvalid,
 }
 
 pub type Result<T> = std::result::Result<T, SignError>;

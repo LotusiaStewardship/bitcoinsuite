@@ -101,6 +101,16 @@ impl SigHashType {
         }
     }
 
+    /// ADR 004, rule 3: while the chain anchor rules are active, only the
+    /// base types ALL and ALL|ANYONECANPAY are accepted. NONE and SINGLE are
+    /// refused because such signatures would remain valid after the split
+    /// marker output is deleted from a transaction. Enforced by
+    /// [`crate::UnsignedTxInput::sighash_preimage_chain_anchor`]; signing without
+    /// the anchor keeps the pre-ADR 004 behavior.
+    pub fn chain_anchor_rule_allowed(&self) -> bool {
+        matches!(self.output_type, SigHashTypeOutputs::All)
+    }
+
     /// Serialize to the full 32-bit sighash type: fork value in bits
     /// 8..=31, low byte carrying input/output/variant flags.
     pub fn to_u32(&self) -> u32 {
@@ -343,5 +353,49 @@ mod tests {
             [0x41, 0x54, 0x4f, 0x4c] // LE of 0x4c4f5441 ("LOT" + 0x41)
         );
         assert_eq!(SigHashType::from_u32(0x4c4f_5441), Some(sighash));
+    }
+
+    /// ADR 004, rule 3: only ALL (with or without ANYONECANPAY) is allowed
+    /// while the chain anchor rules are active; NONE and SINGLE are refused
+    /// for every algorithm variant.
+    #[test]
+    fn test_sighash_chain_anchor_rule_allowed() {
+        assert!(SigHashType::ALL_BIP143.chain_anchor_rule_allowed());
+        assert!(SigHashType::ALL_BIP143_ANYONECANPAY.chain_anchor_rule_allowed());
+        assert!(SigHashType::ALL_LOTUS.chain_anchor_rule_allowed());
+        assert!(SigHashType::ALL_BIP143
+            .with_fork_value(crate::CHAIN_FORK_ID)
+            .chain_anchor_rule_allowed());
+        assert!(SigHashType::ALL_BIP143_ANYONECANPAY
+            .with_fork_value(crate::CHAIN_FORK_ID)
+            .chain_anchor_rule_allowed());
+        for legacy_all in [
+            SigHashType {
+                variant: SigHashTypeVariant::Legacy,
+                input_type: SigHashTypeInputs::Fixed,
+                output_type: SigHashTypeOutputs::All,
+                fork_value: 0,
+            },
+            SigHashType {
+                variant: SigHashTypeVariant::Legacy,
+                input_type: SigHashTypeInputs::AnyoneCanPay,
+                output_type: SigHashTypeOutputs::All,
+                fork_value: 0,
+            },
+        ] {
+            assert!(legacy_all.chain_anchor_rule_allowed());
+        }
+        for refused in [
+            SigHashType::NONE_BIP143,
+            SigHashType::SINGLE_BIP143,
+            SigHashType::NONE_BIP143_ANYONECANPAY,
+            SigHashType::SINGLE_BIP143_ANYONECANPAY,
+            SigHashType::NONE_BIP143.with_fork_value(crate::CHAIN_FORK_ID),
+            SigHashType::SINGLE_BIP143.with_fork_value(crate::CHAIN_FORK_ID),
+            SigHashType::NONE_BIP143_ANYONECANPAY.with_fork_value(crate::CHAIN_FORK_ID),
+            SigHashType::SINGLE_BIP143_ANYONECANPAY.with_fork_value(crate::CHAIN_FORK_ID),
+        ] {
+            assert!(!refused.chain_anchor_rule_allowed());
+        }
     }
 }
