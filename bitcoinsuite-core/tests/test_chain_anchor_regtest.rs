@@ -48,8 +48,8 @@ fn lotusd_bin() -> Option<String> {
         Ok(path) => Some(path),
         Err(_) => {
             eprintln!(
-                "skipping: set LOTUSD_BIN to an ADR 004 lotusd binary \
-                 (e.g. <lotusd checkout>/build-gcc14/src/lotusd)"
+                "skipping: set LOTUSD_BIN to a split-marker / chain-anchor \
+                 lotusd binary (e.g. <lotusd checkout>/build-gcc14/src/lotusd)"
             );
             None
         }
