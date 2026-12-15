@@ -7,6 +7,7 @@ docs/
 ├── README.md                  # This file — table of contents for all docs
 ├── CONSTITUTION.md            # Project constitution: governance, testing, workflow, standards, review gates
 ├── CONTEXT_MAP.md             # Bounded context map with dependency flow and shared kernel
+├── UBIQUITOUS_LANGUAGE.md     # Shared vocabulary: one term, one meaning across contexts
 ├── SCHEMA.md                  # Data schema reference (SLP tokens, protobuf messages)
 ├── adrs/                      # Architecture Decision Records
 │   ├── 001-ecc-trait-abstraction.md
@@ -31,7 +32,8 @@ docs/
 
 | File | Description | Updated When |
 |------|-------------|--------------|
-| `CLAUDE.md` | Project root agent guide — redirects to CONSTITUTION.md | New crate added or build system changed |
+| `AGENTS.md` | Project root agent guide — verify contract, boundaries, AgentiveStack workflow | New crate added or build system changed |
+| `docs/UBIQUITOUS_LANGUAGE.md` | Shared vocabulary: one term, one meaning across contexts | A new term enters the code or a term changes meaning |
 | `docs/CONSTITUTION.md` | Full governance: docs, testing, workflow, skills, code standards, review gates | Any policy, pattern, or standard changes |
 | `docs/CONTEXT_MAP.md` | Bounded context map, dependency flow, shared kernel, cross-cutting concerns | New context added or dependency direction changes |
 | `docs/SCHEMA.md` | SLP token types, protobuf & flatbuffer schema summaries, data formats | New token type, new message, or schema field changed |

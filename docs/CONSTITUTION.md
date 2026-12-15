@@ -24,7 +24,7 @@ If you modified a file in this context, update the corresponding documentation f
 | `bitcoinsuite-test-utils-blockchain/src/**` | `docs/contexts/test-utils/CONTEXT.md` |
 | `Cargo.toml` (workspace root) | `docs/CONTEXT_MAP.md` (add/remove context), `docs/README.md` |
 | `Cargo.lock` generated | No doc update needed |
-| `Makefile.toml` | `CLAUDE.md` if build process changes |
+| `Makefile.toml` | `AGENTS.md` if the verify contract changes |
 | New ADR-eligible decision | Create new `docs/adrs/<nnn>-*.md` |
 
 ### ADR Criteria
