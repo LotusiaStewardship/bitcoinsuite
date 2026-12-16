@@ -1,0 +1,57 @@
+name: verify
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git init -q .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git -c http.https://github.com/.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" fetch --depth 1 origin "${GITHUB_REF}"
+          git checkout --detach FETCH_HEAD
+      - name: Ensure Rust toolchain
+        run: |
+          rustup toolchain install 1.99.0
+          if ! command -v gcc-13; then
+            sudo apt-get update
+            sudo apt-get install -y gcc-13
+          fi
+      - name: Fetch test binaries
+        run: |
+          # bitcoin-abc (XEC) and bitcoin-cash-node (BCH) are needed by the
+          # node-dependent tests. lotusd is not fetchable; its two tests are
+          # excluded from the CI gate (see AGENTS.md).
+          mkdir -p downloads/bitcoin-abc downloads/bitcoin-cash-node
+          ABC_TARBALL="$(curl -fsSL https://download.bitcoinabc.org/latest/linux/ | sed -nE 's/.*href="([^"]*x86_64-linux-gnu\.tar\.gz)".*/\1/p' | head -1)"
+          curl -fsSL "https://download.bitcoinabc.org/latest/linux/${ABC_TARBALL}" -o /tmp/bitcoin-abc.tar.gz
+          tar -xzf /tmp/bitcoin-abc.tar.gz -C downloads/bitcoin-abc --strip-components=1
+          curl -fsSL "https://github.com/bitcoin-cash-node/bitcoin-cash-node/releases/download/v24.0.0/bitcoin-cash-node-24.0.0-x86_64-linux-gnu.tar.gz" -o /tmp/bitcoin-cash-node.tar.gz
+          tar -xzf /tmp/bitcoin-cash-node.tar.gz -C downloads/bitcoin-cash-node --strip-components=1
+          echo "BITCOINSUITE_BIN_DIR=${GITHUB_WORKSPACE}/downloads" >> "$GITHUB_ENV"
+      - name: Rust tests
+        env:
+          CC: gcc-13
+          CARGO_BUILD_JOBS: 2
+        # Excluded: rpc_interface::tests::test_rpc and
+        # pub_interface::tests::test_pub (bitcoinsuite-bitcoind-nng) need a
+        # lotusd binary and the pinned 4.3.3 tarball 403s. They run in the
+        # local full gate with a recent lotusd release (see AGENTS.md).
+        run: cargo test --workspace -- --skip rpc_interface::tests::test_rpc --skip pub_interface::tests::test_pub
+
+      # No TypeScript member step: chronik-client verification is blocked
+      # upstream. Its live-data tests hit a third-party endpoint whose TLS
+      # certificate expired (2026-10-18), and a fresh dependency install is
+      # incompatible with the member's TypeScript 4.5 under Node 24 (see
+      # AGENTS.md). Restore a member gate once dependencies are pinned and
+      # the endpoint is back.

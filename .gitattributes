@@ -1,0 +1,7 @@
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.woff2 binary
+Cargo.lock linguist-generated=true
+chronik-client/chronik.ts linguist-generated=true
+bitcoinsuite-bitcoind-nng/src/nng_interface_generated.rs linguist-generated=true
