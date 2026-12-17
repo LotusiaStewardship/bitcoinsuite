@@ -84,14 +84,14 @@ impl<'tx> UnsignedTxInput<'tx> {
         self.sighash_preimage_impl(sig_hash_type, codesep_idx, None)
     }
 
-    /// BIP143 preimage under the ADR 004 chain anchor rules.
+    /// BIP143 preimage under the lotusd ADR 004 chain anchor rules.
     ///
     /// The 32-byte `chain_anchor` (the validating chain's block hash at the
     /// anchor height, raw bytes, internal byte order) is appended to the very
     /// end of the preimage, after the sighash type, mirroring lotusd's
     /// `SignatureHashBIP143`. With a non-null anchor, base sighash types
     /// NONE and SINGLE (with or without ANYONECANPAY) are refused with
-    /// [`SignError::ChainAnchorRuleRefusedSigHashType`] (ADR 004, rule 3).
+    /// [`SignError::ChainAnchorRuleRefusedSigHashType`] (lotusd ADR 004, rule 3).
     pub fn sighash_preimage_chain_anchor(
         &self,
         sig_hash_type: SigHashType,
@@ -158,9 +158,9 @@ impl<'tx> UnsignedTxInput<'tx> {
         });
         preimage.put_bytes(tx.lock_time.ser());
         preimage.put_bytes(sig_hash_type.to_u32().ser());
-        // ADR 004, rule 2: the preimage ends with the validating chain's
+        // lotusd ADR 004, rule 2: the preimage ends with the validating chain's
         // anchor block hash in internal byte order. A null anchor (None)
-        // leaves the ADR 003 preimage untouched.
+        // leaves the lotusd ADR 003 preimage untouched.
         if let Some(chain_anchor) = chain_anchor {
             preimage.put_slice(&chain_anchor);
         }
@@ -561,7 +561,7 @@ mod tests {
         Ok(())
     }
 
-    /// The Lotusia mainnet chain anchor (ADR 004, rule 2): the block at
+    /// The Lotusia mainnet chain anchor (lotusd ADR 004, rule 2): the block at
     /// height 1,428,771, in display (RPC) order. Internal byte order — the
     /// order appended to the preimage — is the reverse.
     const CHAIN_ANCHOR_HEX: &str =
@@ -570,7 +570,7 @@ mod tests {
     /// The DEV-451 digest-vector fixture: version 2, one P2PKH input worth
     /// 100000000 satoshis (prevout script P2PKH of twenty 0x01 bytes), two
     /// normal outputs (50000000 -> P2PKH of twenty 0x02 bytes, 40000000 ->
-    /// P2PKH of twenty 0x03 bytes), and the ADR 004 split marker (-2
+    /// P2PKH of twenty 0x03 bytes), and the lotusd ADR 004 split marker (-2
     /// satoshis) last. Published by DEV-451 in lotusd's
     /// `src/test/chain_anchor_tests.cpp`.
     fn chain_anchor_vector_tx() -> UnhashedTx {
@@ -601,7 +601,7 @@ mod tests {
                     value: 40_000_000,
                     script: Script::p2pkh(&ShaRmd160::new([0x03; 20])),
                 },
-                // The split marker (ADR 004, rule 1), appended last.
+                // The split marker (lotusd ADR 004, rule 1), appended last.
                 TxOutput {
                     value: crate::sign::tx_builder::SPLIT_MARKER_VALUE,
                     script: crate::sign::tx_builder::split_marker_script(),
@@ -612,7 +612,7 @@ mod tests {
     }
 
     /// DEV-451 BIP143 digest vectors, reproduced exactly. The without-anchor
-    /// digests are the ADR 003 digests for the same fixture; the with-anchor
+    /// digests are the lotusd ADR 003 digests for the same fixture; the with-anchor
     /// digests append the mainnet anchor after the sighash type. Expected
     /// digests are in display order; `Sha256d::digest(..).to_hex_be()` also
     /// returns display order.
@@ -656,7 +656,7 @@ mod tests {
             let mut unsigned_tx = UnsignedTx::new(chain_anchor_vector_tx());
             let input = unsigned_tx.input_at(0);
 
-            // ADR 003 (no anchor): byte-identical to the pre-anchor rules.
+            // lotusd ADR 003 (no anchor): byte-identical to the pre-anchor rules.
             let preimage = input.sighash_preimage(sighash_type, None)?.bytes;
             assert_eq!(
                 Sha256d::digest(preimage.clone()).to_hex_be(),
@@ -669,7 +669,7 @@ mod tests {
                 sighash_type.to_u32().to_le_bytes().as_slice(),
             );
 
-            // ADR 004: the anchor is the final 32 bytes, after the sighash
+            // lotusd ADR 004: the anchor is the final 32 bytes, after the sighash
             // type.
             let preimage_anchored = input
                 .sighash_preimage_chain_anchor(sighash_type, None, anchor_bytes)?
@@ -701,7 +701,7 @@ mod tests {
     /// here. This pins the honest surface in the meantime: both entry
     /// points refuse those variants with [`SignError::InvalidSigHashType`]
     /// instead of silently emitting a BIP143 preimage for a LOTUS or legacy
-    /// sighash type, so no wrong ADR 004 digest can pass unnoticed.
+    /// sighash type, so no wrong lotusd ADR 004 digest can pass unnoticed.
     #[test]
     fn test_chain_anchor_lotus_and_legacy_serializers_are_not_implemented() {
         use crate::{SigHashTypeInputs, SigHashTypeOutputs, SigHashTypeVariant};
@@ -750,7 +750,7 @@ mod tests {
         }
     }
 
-    /// ADR 004, rule 3: while the anchor rules are active, base sighash
+    /// lotusd ADR 004, rule 3: while the anchor rules are active, base sighash
     /// types NONE and SINGLE (with or without ANYONECANPAY) are refused,
     /// naming the rule; ALL and ALL|ANYONECANPAY keep working.
     #[test]
@@ -785,7 +785,7 @@ mod tests {
             }
         }
 
-        // Without the anchor (ADR 003 mode), NONE/SINGLE still build a
+        // Without the anchor (lotusd ADR 003 mode), NONE/SINGLE still build a
         // preimage — the refusal is opt-in, matching the chain gate.
         assert!(input
             .sighash_preimage(SigHashType::NONE_BIP143, None)

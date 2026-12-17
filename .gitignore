@@ -4,5 +4,10 @@
 /data
 /target
 
+# TypeScript member build outputs and dependencies (chronik-client also
+# ignores these in its own .gitignore; these cover any other location)
+node_modules/
+dist/
+
 # local agent tool permissions
 .senpi
