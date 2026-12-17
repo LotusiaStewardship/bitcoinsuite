@@ -265,10 +265,16 @@ rpcport={rpc_port}
         self.conf.chronik_port
     }
 
+    /// Poll `getblockcount` until the daemon answers, then return.
+    ///
+    /// The 20s budget (200 x 100ms) is for slow runners: bitcoin-cash-node
+    /// v24.0.0 can take longer than the previous 5s budget to answer its
+    /// first RPC on a cold, loaded CI runner, and the readiness wait must
+    /// not time out before the daemon is actually up.
     pub fn wait_for_ready(&mut self) -> Result<()> {
-        for _ in 0..100 {
+        for _ in 0..200 {
             self._ensure_bitcoind()?;
-            std::thread::sleep(Duration::from_millis(50));
+            std::thread::sleep(Duration::from_millis(100));
             let output = self.cmd_output("getblockcount", &[])?;
             if output.status.success() {
                 return Ok(());

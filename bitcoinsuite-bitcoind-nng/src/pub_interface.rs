@@ -163,7 +163,7 @@ mod tests {
     use bitcoinsuite_bitcoind::instance::{BitcoindChain, BitcoindConf, BitcoindInstance};
     use bitcoinsuite_core::{AddressType, CashAddress, Hashed, ShaRmd160, BCHREG};
     use bitcoinsuite_error::Result;
-    use bitcoinsuite_test_utils::bin_folder;
+    use bitcoinsuite_test_utils::lotusd_bin_folder;
     use tempdir::TempDir;
 
     use crate::{Message, PubInterface};
@@ -171,13 +171,17 @@ mod tests {
     #[tokio::test]
     async fn test_pub() -> Result<()> {
         bitcoinsuite_error::install()?;
+        let bin_folder = match lotusd_bin_folder() {
+            Some(bin_folder) => bin_folder,
+            None => return Ok(()),
+        };
         let ipc_dir = TempDir::new("ipc_pub_dir")?;
         let pub_url = format!(
             "ipc://{}",
             ipc_dir.path().join("pub.pipe").to_string_lossy()
         );
         let conf = BitcoindConf::from_chain_regtest(
-            bin_folder(),
+            bin_folder,
             BitcoindChain::XPI,
             vec![
                 OsString::from_str(&format!("-nngpub={pub_url}"))?,
