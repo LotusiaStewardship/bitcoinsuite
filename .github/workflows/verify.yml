@@ -30,8 +30,9 @@ jobs:
       - name: Fetch test binaries
         run: |
           # bitcoin-abc (XEC) and bitcoin-cash-node (BCH) are needed by the
-          # node-dependent tests. lotusd is not fetchable; its two tests are
-          # excluded from the CI gate (see AGENTS.md).
+          # node-dependent tests. lotusd is not fetchable (the pinned 4.3.3
+          # tarball 403s), so the two lotusd-dependent tests skip cleanly
+          # with a printed reason on CI (see AGENTS.md).
           mkdir -p downloads/bitcoin-abc downloads/bitcoin-cash-node
           ABC_TARBALL="$(curl -fsSL https://download.bitcoinabc.org/latest/linux/ | sed -nE 's/.*href="([^"]*x86_64-linux-gnu\.tar\.gz)".*/\1/p' | head -1)"
           curl -fsSL "https://download.bitcoinabc.org/latest/linux/${ABC_TARBALL}" -o /tmp/bitcoin-abc.tar.gz
@@ -47,17 +48,34 @@ jobs:
         env:
           CC: gcc-13
           CARGO_BUILD_JOBS: 2
-        # Excluded: rpc_interface::tests::test_rpc and
-        # pub_interface::tests::test_pub (bitcoinsuite-bitcoind-nng) need a
-        # lotusd binary and the pinned 4.3.3 tarball 403s; and
-        # test_setup_bch_chain (bitcoinsuite-test-utils-blockchain) times out
-        # starting the fetched bitcoin-cash-node binary on CI runners. All
-        # three run in the local full gate (see AGENTS.md).
-        run: cargo test --workspace -- --skip rpc_interface::tests::test_rpc --skip pub_interface::tests::test_pub --skip test_setup_bch_chain
+        # The lotusd-dependent tests (rpc_interface::tests::test_rpc and
+        # pub_interface::tests::test_pub, bitcoinsuite-bitcoind-nng) are not
+        # skipped here: lotusd is not fetched, so they skip cleanly with a
+        # printed reason when the binaries are absent.
+        # Excluded: test_setup_bch_chain (bitcoinsuite-test-utils-blockchain)
+        # times out starting the fetched bitcoin-cash-node v24.0.0 binary on
+        # CI runners. Attempted fix: the wait_for_ready readiness budget was
+        # raised from 5s to 20s (see instance.rs), and the test passes
+        # locally in under 1s, but the runner timeout is environmental and
+        # cannot be reproduced here, so the exclusion stays until it can be
+        # re-observed on a runner.
+        run: cargo test --workspace -- --skip test_setup_bch_chain
 
-      # No TypeScript member step: chronik-client verification is blocked
-      # upstream. Its live-data tests hit a third-party endpoint whose TLS
-      # certificate expired (2026-10-18), and a fresh dependency install is
-      # incompatible with the member's TypeScript 4.5 under Node 24 (see
-      # AGENTS.md). Restore a member gate once dependencies are pinned and
-      # the endpoint is back.
+      - name: Set up Node 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: TypeScript member typecheck (chronik-client)
+        # Fresh-install proof: npm ci resolves from the committed lockfile
+        # (which pins @types/node to a TypeScript 4.5-compatible version)
+        # and npm run build typechecks the member.
+        run: |
+          npm ci
+          npm run build
+        working-directory: chronik-client
+
+      # The chronik-client live-data tests (npm test) are not part of the CI
+      # gate: they hit a third-party endpoint whose TLS certificate expired
+      # (2026-10-18). The typecheck step above is the member's CI gate (see
+      # AGENTS.md).

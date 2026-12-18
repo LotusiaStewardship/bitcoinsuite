@@ -371,7 +371,7 @@ mod tests {
     use bitcoinsuite_bitcoind::instance::{BitcoindChain, BitcoindConf, BitcoindInstance};
     use bitcoinsuite_core::{Hashed, Sha256d};
     use bitcoinsuite_error::Result;
-    use bitcoinsuite_test_utils::bin_folder;
+    use bitcoinsuite_test_utils::lotusd_bin_folder;
     use tempdir::TempDir;
 
     use crate::{BlockIdentifier, RpcInterface};
@@ -379,6 +379,10 @@ mod tests {
     #[test]
     fn test_rpc() -> Result<()> {
         bitcoinsuite_error::install()?;
+        let bin_folder = match lotusd_bin_folder() {
+            Some(bin_folder) => bin_folder,
+            None => return Ok(()),
+        };
         let ipc_dir = TempDir::new("ipc_rpc_dir")?;
         let rpc_url = format!(
             "ipc://{}",
@@ -386,7 +390,7 @@ mod tests {
         );
         let rpc_arg = format!("-nngrpc={rpc_url}");
         let conf = BitcoindConf::from_chain_regtest(
-            bin_folder(),
+            bin_folder,
             BitcoindChain::XPI,
             vec![OsString::from_str(&rpc_arg)?],
         )?;

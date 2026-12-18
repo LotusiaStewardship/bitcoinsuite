@@ -1,5 +1,5 @@
 //! DEV-458 regtest acceptance: a transaction built and signed with the
-//! crate under the ADR 004 rules — the chain anchor in every preimage
+//! crate under the lotusd ADR 004 rules — the chain anchor in every preimage
 //! (rule 2) and the split marker appended last (rule 1) — is accepted by a
 //! regtest node with the rules active from genesis, while the identical
 //! spend without the marker is rejected `bad-txns-split-marker-missing`.
@@ -41,7 +41,7 @@ const FEE_SATS: i64 = 1_000;
 /// Locate the lotusd binary from the environment. Returns `None` (after
 /// printing a skip message) when `LOTUSD_BIN` is unset; no default path is
 /// embedded, so the test stays machine-agnostic. The binary should be an
-/// ADR 004 build (split marker + chain anchor rules), e.g.
+/// lotusd ADR 004 build (split marker + chain anchor rules), e.g.
 /// `build-gcc14/src/lotusd` inside a lotusd checkout.
 fn lotusd_bin() -> Option<String> {
     match std::env::var("LOTUSD_BIN") {
@@ -148,7 +148,7 @@ fn rpc(port: u16, method: &str, params: Value) -> Result<Value, String> {
 }
 
 /// Build and sign a spend of one P2PKH coinbase output. `with_marker`
-/// appends the ADR 004 split marker as the LAST output; all outputs are
+/// appends the lotusd ADR 004 split marker as the LAST output; all outputs are
 /// paid from `value_sat` minus the fee (the marker carries -2 and is
 /// excluded from every sum).
 fn build_spend(
@@ -212,7 +212,7 @@ fn test_chain_anchor_regtest_acceptance() -> Result<(), Box<dyn std::error::Erro
         .args([
             "-regtest",
             &format!("-datadir={}", datadir.display()),
-            // ADR 004 rules active from genesis: split marker required on
+            // lotusd ADR 004 rules active from genesis: split marker required on
             // every non-coinbase tx, chain anchor committed to every
             // signature, replay protection (fork id) active.
             "-splitmarkeractivationtime=0",
@@ -251,7 +251,7 @@ fn test_chain_anchor_regtest_acceptance() -> Result<(), Box<dyn std::error::Erro
         }
     }
 
-    // The regtest chain anchor (ADR 004, rule 2): the genesis block
+    // The regtest chain anchor (lotusd ADR 004, rule 2): the genesis block
     // (DEV-451: testnet and regtest anchor at the genesis block). Internal
     // byte order is what the preimage appends.
     let genesis_hash = rpc(rpc_port, "getblockhash", json!([0]))?

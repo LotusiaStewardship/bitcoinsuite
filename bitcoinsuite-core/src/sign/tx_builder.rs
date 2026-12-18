@@ -6,7 +6,7 @@ use crate::{
 
 use crate::sign::error::Result;
 
-/// The split marker output value: -2 satoshis (ADR 004, rule 1; matches
+/// The split marker output value: -2 satoshis (lotusd ADR 004, rule 1; matches
 /// `SPLIT_MARKER_VALUE` in lotusd's `src/consensus/split_marker.h`). The
 /// value is -2 and not -1 because null TxOut values are -1. It is excluded
 /// from all output and fee value sums, matching lotusd's `GetValueOut`.
@@ -14,7 +14,7 @@ pub const SPLIT_MARKER_VALUE: i64 = -2;
 
 /// The split marker scriptPubKey: the fixed 25-byte P2PKH script
 /// `OP_DUP OP_HASH160 <payload> OP_EQUALVERIFY OP_CHECKSIG`, where the
-/// payload is HASH160 of the chain's split block marker string (ADR 004).
+/// payload is HASH160 of the chain's split block marker string (lotusd ADR 004).
 pub const SPLIT_MARKER_SCRIPT_HEX: &str = "76a9143cef0aa1e78a891f8aa34e08831605e085fbc67488ac";
 
 /// The HASH160 payload carried by the split marker scriptPubKey.
@@ -24,7 +24,7 @@ static SPLIT_MARKER_SCRIPT: once_cell::sync::Lazy<Script> = once_cell::sync::Laz
     Script::p2pkh(&ShaRmd160::from_hex(SPLIT_MARKER_PAYLOAD_HEX).expect("valid marker payload"))
 });
 
-/// The fixed split marker scriptPubKey (ADR 004, rule 1).
+/// The fixed split marker scriptPubKey (lotusd ADR 004, rule 1).
 pub fn split_marker_script() -> Script {
     SPLIT_MARKER_SCRIPT.clone()
 }
@@ -59,7 +59,7 @@ pub struct TxBuilderInput {
 pub enum TxBuilderOutput {
     Fixed(TxOutput),
     Leftover(Script),
-    /// ADR 004, rule 1: the split marker (value [`SPLIT_MARKER_VALUE`],
+    /// lotusd ADR 004, rule 1: the split marker (value [`SPLIT_MARKER_VALUE`],
     /// script [`split_marker_script`]). Appended as the LAST output; a
     /// marker anywhere else is refused with [`SignError::SplitMarkerInvalid`]
     /// (matching lotusd's `bad-txns-split-marker` shape rule). Excluded from
@@ -68,7 +68,7 @@ pub enum TxBuilderOutput {
 }
 
 impl TxBuilderOutput {
-    /// The ADR 004 split marker output, appended as the LAST output.
+    /// The lotusd ADR 004 split marker output, appended as the LAST output.
     pub fn split_marker() -> Self {
         TxBuilderOutput::SplitMarker
     }
@@ -122,7 +122,7 @@ impl TxBuilder {
                     if output.value < 0 && !is_split_marker_script(&output.script) {
                         return Err(SignError::NegativeOutputValue(output.value));
                     }
-                    // The split marker (ADR 004, rule 1) carries -2
+                    // The split marker (lotusd ADR 004, rule 1) carries -2
                     // satoshis, outside the money range: it is excluded from
                     // the value sum, matching lotusd's GetValueOut skip.
                     if !is_split_marker_output(&output) {
@@ -145,7 +145,7 @@ impl TxBuilder {
                 }
             }
         }
-        // ADR 004, rule 1 shape rules (lotusd's CheckTransactionCommon):
+        // lotusd ADR 004, rule 1 shape rules (lotusd's CheckTransactionCommon):
         // the marker script may appear only as the last output, carrying
         // exactly SPLIT_MARKER_VALUE.
         if let Some(marker_idx) = outputs
@@ -166,7 +166,7 @@ impl TxBuilder {
         Ok((fixed_output_sum, leftover_idx, outputs))
     }
 
-    /// Sign without the ADR 004 chain anchor rules (ADR 003 behavior).
+    /// Sign without the lotusd ADR 004 chain anchor rules (lotusd ADR 003 behavior).
     pub fn sign(
         self,
         ecc: &dyn Ecc,
@@ -176,11 +176,11 @@ impl TxBuilder {
         self.sign_impl(ecc, fee_per_kb, dust_limit, None)
     }
 
-    /// Sign under the ADR 004 chain anchor rules: `chain_anchor` (the
+    /// Sign under the lotusd ADR 004 chain anchor rules: `chain_anchor` (the
     /// validating chain's block hash at the anchor height, raw bytes,
     /// internal byte order) is appended to every preimage (rule 2) and base
     /// sighash types NONE / SINGLE are refused (rule 3). Every signatory in
-    /// the builder must support ADR 004, or signing fails with
+    /// the builder must support lotusd ADR 004, or signing fails with
     /// [`SignError::ChainAnchorRuleUnsupportedSignatory`] — the anchor is never
     /// silently dropped.
     pub fn sign_with_chain_anchor(
@@ -493,7 +493,7 @@ mod tests {
         Ok(())
     }
 
-    /// ADR 004, rule 1: the builder appends the split marker (-2 satoshis,
+    /// lotusd ADR 004, rule 1: the builder appends the split marker (-2 satoshis,
     /// fixed script) as the LAST output, excludes it from output and fee
     /// value sums (matching lotusd's GetValueOut skip), and refuses a marker
     /// anywhere but last.
@@ -564,7 +564,7 @@ mod tests {
         Ok(())
     }
 
-    /// ADR 004, rule 1: a marker anywhere but last is refused (lotusd's
+    /// lotusd ADR 004, rule 1: a marker anywhere but last is refused (lotusd's
     /// `bad-txns-split-marker` shape rule), as is a marker script with a
     /// value other than -2.
     #[test]
@@ -635,7 +635,7 @@ mod tests {
         Ok(())
     }
 
-    /// A const signatory that supports ADR 004 (same script either way).
+    /// A const signatory that supports lotusd ADR 004 (same script either way).
     struct ConstChainAnchorSignatory(Script);
     impl Signatory for ConstChainAnchorSignatory {
         fn sign_input<'tx>(&self, _: &dyn Ecc, mut input: UnsignedTxInput<'tx>) -> Result<()> {
@@ -674,11 +674,11 @@ mod tests {
     }
 
     /// sign_with_chain_anchor signs the anchored transaction (marker stays last, sums
-    /// unchanged); a signatory without ADR 004 support refuses rather than
+    /// unchanged); a signatory without lotusd ADR 004 support refuses rather than
     /// silently dropping the anchor.
     #[test]
     fn test_sign_with_chain_anchor() -> Result<()> {
-        // ADR 004-capable signatory: signs, marker last.
+        // lotusd ADR 004-capable signatory: signs, marker last.
         let mut tx_builder = chain_anchor_builder();
         let script = Script::from_slice(&[0; 8]);
         *tx_builder.inputs[0].signatory_mut() =
@@ -689,7 +689,7 @@ mod tests {
         assert_eq!(signed_tx.outputs[1].value, SPLIT_MARKER_VALUE);
         assert!(is_split_marker_output(&signed_tx.outputs[1]));
 
-        // Signatory without ADR 004 support: refused, not silently signed
+        // Signatory without lotusd ADR 004 support: refused, not silently signed
         // without the anchor.
         let mut tx_builder = chain_anchor_builder();
         *tx_builder.inputs[0].signatory_mut() =
@@ -699,7 +699,7 @@ mod tests {
             result => panic!("Unexpected: {result:?}"),
         }
 
-        // NONE/SINGLE signatories are refused under ADR 004 (rule 3).
+        // NONE/SINGLE signatories are refused under lotusd ADR 004 (rule 3).
         let mut tx_builder = chain_anchor_builder();
         *tx_builder.inputs[0].signatory_mut() = Some(Box::new(P2PKHSignatory {
             seckey: crate::ecc::SecKey::new_unchecked([1; 32]),
@@ -713,7 +713,7 @@ mod tests {
             result => panic!("Unexpected: {result:?}"),
         }
 
-        // The plain sign() path is unchanged: an ADR 004-capable signatory
+        // The plain sign() path is unchanged: an lotusd ADR 004-capable signatory
         // still signs without the anchor, and the marker stays last.
         let mut tx_builder = chain_anchor_builder();
         *tx_builder.inputs[0].signatory_mut() = Some(Box::new(ConstChainAnchorSignatory(

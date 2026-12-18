@@ -98,11 +98,11 @@ mod tests {
         }
     }
 
-    /// ADR 004 through the signatory boundary: the P2TR key-path signatory
+    /// lotusd ADR 004 through the signatory boundary: the P2TR key-path signatory
     /// does not implement `sign_input_chain_anchor`, so it takes the default trait
     /// method, which refuses with [`SignError::ChainAnchorRuleUnsupportedSignatory`]
     /// — naming the gap in its exact error text — rather than silently
-    /// signing an un-anchored preimage while the chain enforces ADR 004.
+    /// signing an un-anchored preimage while the chain enforces lotusd ADR 004.
     #[test]
     fn test_p2tr_signatory_chain_anchor_unsupported_error_text() {
         let seckey = SecKey::new_unchecked([1; 32]);

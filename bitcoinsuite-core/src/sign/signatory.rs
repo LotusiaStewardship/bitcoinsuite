@@ -6,13 +6,13 @@ use crate::{
 pub trait Signatory {
     fn sign_input<'tx>(&self, ecc: &dyn Ecc, input: UnsignedTxInput<'tx>) -> Result<()>;
 
-    /// ADR 004 signing: `chain_anchor` is the validating chain's block hash
+    /// lotusd ADR 004 signing: `chain_anchor` is the validating chain's block hash
     /// at the anchor height, raw bytes, internal byte order. It is appended
     /// to every preimage (rule 2) and base sighash types NONE / SINGLE are
     /// refused (rule 3).
     ///
     /// The default refuses: a signatory that ignores the anchor would sign
-    /// ADR 003 preimages while the chain enforces ADR 004, silently
+    /// lotusd ADR 003 preimages while the chain enforces lotusd ADR 004, silently
     /// producing an invalid (and replayable) transaction.
     fn sign_input_chain_anchor<'tx>(
         &self,
@@ -127,7 +127,7 @@ mod tests {
         Ok(())
     }
 
-    /// A signatory that does not opt into ADR 004 keeps refusing it: the
+    /// A signatory that does not opt into lotusd ADR 004 keeps refusing it: the
     /// default trait method must not silently drop the anchor.
     struct NoChainAnchorSignatory;
 
@@ -142,7 +142,7 @@ mod tests {
         }
     }
 
-    /// ADR 004, rule 3 via the signatory: NONE and SINGLE are refused with
+    /// lotusd ADR 004, rule 3 via the signatory: NONE and SINGLE are refused with
     /// the rule-naming error; ALL signs as usual (same script shape, just
     /// anchored preimages).
     #[test]
@@ -207,7 +207,7 @@ mod tests {
             Script::from_slice(&[[65].as_ref(), &[0; 64], &[0x41], &[33], &[2; 33]].concat());
         assert_eq!(input.script, expected_script);
 
-        // The default trait method refuses for signatories without ADR 004
+        // The default trait method refuses for signatories without lotusd ADR 004
         // support.
         let mut unsigned_tx = UnsignedTx::new(tx);
         match NoChainAnchorSignatory.sign_input_chain_anchor(&ecc, unsigned_tx.input_at(0), anchor)

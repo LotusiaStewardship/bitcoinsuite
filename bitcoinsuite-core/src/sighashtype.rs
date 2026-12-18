@@ -101,12 +101,12 @@ impl SigHashType {
         }
     }
 
-    /// ADR 004, rule 3: while the chain anchor rules are active, only the
+    /// lotusd ADR 004, rule 3: while the chain anchor rules are active, only the
     /// base types ALL and ALL|ANYONECANPAY are accepted. NONE and SINGLE are
     /// refused because such signatures would remain valid after the split
     /// marker output is deleted from a transaction. Enforced by
     /// [`crate::UnsignedTxInput::sighash_preimage_chain_anchor`]; signing without
-    /// the anchor keeps the pre-ADR 004 behavior.
+    /// the anchor keeps the pre-lotusd ADR 004 behavior.
     pub fn chain_anchor_rule_allowed(&self) -> bool {
         matches!(self.output_type, SigHashTypeOutputs::All)
     }
@@ -355,7 +355,7 @@ mod tests {
         assert_eq!(SigHashType::from_u32(0x4c4f_5441), Some(sighash));
     }
 
-    /// ADR 004, rule 3: only ALL (with or without ANYONECANPAY) is allowed
+    /// lotusd ADR 004, rule 3: only ALL (with or without ANYONECANPAY) is allowed
     /// while the chain anchor rules are active; NONE and SINGLE are refused
     /// for every algorithm variant.
     #[test]
