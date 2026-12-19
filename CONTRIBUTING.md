@@ -43,5 +43,13 @@ optional scope. Changes land through pull requests; direct pushes to
 
 ## Pull requests
 
+- Push the card branch and open a PR into its target base: the feature branch
+  when one exists, otherwise the default branch. The PR title carries the card
+  key (`LOTU-12: <summary>`).
+- PR CI must be green at the reviewed head; the review gate and the readiness
+  check must pass before the owner reviews.
+- The owner reviews and merges. Never push the default branch, merge, rebase a
+  pushed branch, or force-push.
+
 Small, reviewed for design before style. Version bumps and publishing are
 release work and do not ride along on feature PRs.
